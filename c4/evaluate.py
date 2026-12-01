@@ -9,7 +9,7 @@ from game import Outcome
 
 def load_select(model, optimizer, path):
     if os.path.exists(path):
-        checkpoint = torch.load(path)
+        checkpoint = torch.load(path, map_location=torch.device('cpu'))
         if model:
             model.load_state_dict(checkpoint['model'])
         if optimizer:
@@ -45,9 +45,10 @@ if __name__ == "__main__":
         children_1 = mcts_1.root.children.keys()
         children_2 = mcts_2.root.children.keys()
         for child in children_1:
-            print(f'{child}: {mcts_1.root.children[child].visits}')
-        for child in children_2:
-            print(f'{child}: {mcts_2.root.children[child].visits}')
+            print(f'{child}: {mcts_1.root.children[child].visits}', end=' ')
+        print('')
+        #for child in children_2:
+        #    print(f'{child}: {mcts_2.root.children[child].visits}')
 
         action = input('enter action: ')
         action = int(action)
