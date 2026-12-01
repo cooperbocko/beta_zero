@@ -2,16 +2,11 @@ import random
 
 import numpy as np
 
+from model import ReplayBuffer
 
-class C4ReplayBuffer():
+class C4ReplayBuffer(ReplayBuffer):
     def __init__(self, max_size=10000):
-        self.buffer = []
-        self.max_size = max_size
-        
-    def add(self, states, action_probs, values):
-        if len(self.buffer) >= self.max_size:
-            self.buffer.pop(0)
-        self.buffer.append((states, action_probs, values))
+        super().__init__(max_size)
         
     def sample(self, batch_size):
         states = []
