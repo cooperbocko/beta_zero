@@ -17,6 +17,7 @@ endif()
 # 4. Build your game implementations as a reusable static library
 add_library(games STATIC
     src/tictactoe.cpp
+    src/connect4.cpp
 )
 
 # 5. Expose the include/ directory to 'games' and anything that links to it
