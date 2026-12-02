@@ -72,6 +72,9 @@ class TicTacToe(Game):
                 else:
                     print("-", end = " ")
             print()
+            
+    def get_cache_state(self):
+        return super().get_cache_state()
     
     def check_win(self, position):
         r, c = position
