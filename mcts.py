@@ -1,11 +1,12 @@
 import math
-from abc import ABC, abstractmethod
 
 import numpy as np
+import torch
 
 from game import Game, Outcome
+from model import ResNet
 
-class MCTSNode:
+class MCTSNode():
     def __init__(self, state: Game, prior_prob: float):
         self.state = state
         self.children = {}
@@ -19,17 +20,14 @@ class MCTSNode:
     
     def create_node(self, state, prior_prob):
         return type(self)(state, prior_prob)
-    
-    @abstractmethod
-    def get_model_state(self):
-        pass
         
 class MCTS:
-    def __init__(self, root, temperature: float = 1.0, is_training: bool = True):
+    def __init__(self, root: MCTSNode, temperature: float = 1.0, epsilon: float = 0.25, alpha: float = 1.0):
         self.root = root
         self.temperature = temperature
-        self.is_training = is_training
         self.seen_states = {} # for shared nodes
+        self.epsilon = epsilon
+        self.alpha = alpha
         
     def get_move(self) -> tuple[int, dict[int, float]]:
         actions = list(self.root.children.keys())
@@ -46,7 +44,6 @@ class MCTS:
         action = np.random.choice(actions, p=probs)
         action_probs = {actions[i]: probs[i] for i in range(len(actions))}
         self.root = self.root.children[action]
-        self.root.parent = None
         
         return action, action_probs
         
@@ -131,23 +128,47 @@ class MCTS:
             child.state.step(action)
         self.root = child
         
-    def add_dirichlet_noise(self, epsilon: float = 0.25, alpha: float = 1.0): 
-        if self.is_training and self.root.children:
+    def add_dirichlet_noise(self): 
+        if self.root.children:
             actions = list(self.root.children.keys())
             n_actions = len(actions)
             if n_actions > 0:
-                noise = np.random.dirichlet([alpha] * n_actions)
+                noise = np.random.dirichlet([self.alpha] * n_actions)
                 for i, action in enumerate(actions):
                     p = self.root.children[action].prior_prob
-                    self.root.children[action].prior_prob = p * (1 - epsilon) + noise[i] * epsilon
+                    self.root.children[action].prior_prob = p * (1 - self.epsilon) + noise[i] * self.epsilon
 
     def get_terminal_value(self, node: MCTSNode) -> int:
         if node.state.outcome is None:
             return None
         elif node.state.outcome == Outcome.DRAW:
             return 0
-        elif node.state.outcome == self.root.state.turn:
+        elif node.state.outcome == node.state.turn:
             return 1
         else:
             return -1
+
+    def iteration(self, model: ResNet, device: torch.device):
+        # select
+        node, path = self.select()
+
+        # check if terminal
+        value = self.get_terminal_value(node)
+        if value:
+            self.backpropagate(path, value)
+            return
+
+        # get action and probs
+        state = torch.from_numpy(node.state.get_state()).float().to(device)
+        state = state.unsqueeze(0)
+        with torch.no_grad():
+            probs, value = model(state)
+        probs = probs.detach().cpu().numpy()[0]
+        value = value.detach().cpu().numpy()[0]
+
+        # expand
+        self.expand(node, probs)
+
+        # backpropagate
+        self.backpropagate(path, value)
         
