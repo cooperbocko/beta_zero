@@ -33,6 +33,9 @@ endif()
 # 7. Build a standalone executable to test games and benchmark MCTS
 add_executable(run_bench
     src/main.cpp
+    include/mcts.hpp
+    include/tictactoe.hpp
+    include/connect4.hpp
 )
 
 # 8. Link the executable against your 'games' library

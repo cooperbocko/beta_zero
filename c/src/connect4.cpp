@@ -50,3 +50,11 @@ std::array<bool, Connect4::NUM_ACTIONS> Connect4::get_legal_moves() const {
 bool Connect4::is_terminal() const {
     return winner_ != 0 || moves_played_ == (ROWS * COLS);
 }
+
+float Connect4::get_reward() const {
+    assert(!is_terminal());
+    if (winner_ == 0) {
+        return 0.0f;
+    }
+    return -1.0f;
+}

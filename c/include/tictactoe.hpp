@@ -8,12 +8,14 @@ class TicTacToe {
         static constexpr int BOARD_SIZE = 9;
         static constexpr int NUM_ACTIONS = 9;
         static constexpr int MAX_DEPTH = 9;
+        static constexpr int STATE_SIZE = 9 * 2;
 
         TicTacToe() = default;
         void step(int action);
         std::array<bool, NUM_ACTIONS> get_legal_moves() const;
         bool is_terminal() const;
         void get_state(float* buffer) const;
+        float get_reward() const;
         
         int8_t current_player() const { return current_player_; }
         int8_t winner() const { return winner_; }
