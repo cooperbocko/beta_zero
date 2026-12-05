@@ -4,63 +4,75 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <vector>
+#include <random>
 
 template <typename Game>
 class MCTS {
     public:
-        static constexpr uint32_t NULL_NODE = std::numeric_limits<uint32_t>::max();
         static constexpr int NUM_ACTIONS = Game::NUM_ACTIONS;
 
-        struct Node {
-            Game state {};
-            bool is_expanded = false;
-            int32_t visits = 0;
-            float t_action_value = 0.0f;
-            float prior = 0.0f;
-            std::array<uint32_t, NUM_ACTIONS> children {};
-            Node() { children.fill(NULL_NODE); }
-
-            float q_value() const {
-                if (visits == 0) {
-                    return 0.0f;
-                }
-
-                return t_action_value / static_cast<float>(visits);
-            }
+        struct MoveResult {
+            std::array<float, NUM_ACTIONS> policy{};
+            int action = 0;
         };
 
-        struct PendingLeaf {
-            std::array<uint32_t, Game::MAX_DEPTH + 1> path {};
-            uint16_t depth = 0;
-            bool is_terminal = false;
-        };
-
-        explicit MCTS(float c_puct = 1.5f, float temp = 1.0f, int n_iterations = 100, size_t reserve_nodes = 16384):
-            c_puct_(c_puct), temp_(temp), n_iterations_(n_iterations) {
+        explicit MCTS(float c_puct = 1.5f, float temp = 1.0f, int n_iterations = 100, uint32_t seed = std::random_device{}(), size_t reserve_nodes = 16384):
+            c_puct_(c_puct), temp_(temp), n_iterations_(n_iterations), rng_(seed) {
                 pool_.reserve(reserve_nodes);
         }
 
-        uint32_t reset(const Game& root_state) {
-            pool_.clear();
-            pool_.emplace_back();
-            pool_[0].state = root_state;
-            return 0;
+        bool step_select() {
+            select();
+            return !leaf_.is_terminal;
         }
 
-        void select() {
-            leaf_.depth = 0;
-            uint32_t curr = 0;
+        void step_expand(const float* priors) {
+            const uint32_t leaf_index = leaf_.path[leaf_.depth];
+            expand_node(leaf_index, priors);
+        }
 
-            while (pool_[curr].is_expanded && !pool_[curr].state.is_terminal()) {
-                leaf_.path[leaf_.depth] = curr;
-                ++leaf_.depth;
-                curr = select_child(curr);
+        void step_backpropagate(float value) {
+            backpropagate(value);
+        }
+
+        MoveResult get_move() {
+            return select_move();
+        }
+
+        float get_leaf_reward() const {
+            const uint32_t leaf_index = leaf_.path[leaf_.depth];
+            return pool_[leaf_index].state.get_reward();
+        }
+
+        void get_state(float* state_buffer) const {
+            const uint32_t leaf_index = leaf_.path[leaf_.depth];
+            pool_[leaf_index].state.get_state(state_buffer);
+        }
+
+        void reset(const Game& root_state) {
+            pool_.clear();
+            pool_.emplace_back();
+            root_ = 0;
+            pool_[root_].state = root_state;
+        }
+
+        void set_temp(float temp) {
+            temp_ = temp;
+        }
+
+        std::array<int32_t, NUM_ACTIONS> get_root_visits() const {
+            std::array<int32_t, NUM_ACTIONS> counts{};
+            if (pool_.empty()) return counts;
+
+            const Node& parent = pool_[root_];
+            const uint32_t end = parent.first_child + parent.n_children;
+            for (uint32_t c = parent.first_child; c < end; ++c) {
+                counts[pool_[c].action] = pool_[c].visits;
             }
-
-            leaf_.path[leaf_.depth] = curr;
-            leaf_.is_terminal = pool_[curr].state.is_terminal();
+            return counts;
         }
 
         template <typename EvalFn>
@@ -84,23 +96,46 @@ class MCTS {
             }
         }
 
-        // Add under public: in MCTS
-        std::array<int32_t, NUM_ACTIONS> get_root_visits() const {
-            std::array<int32_t, NUM_ACTIONS> counts{};
-            if (pool_.empty()) return counts;
-            for (int i = 0; i < NUM_ACTIONS; ++i) {
-                if (pool_[0].children[i] != NULL_NODE) {
-                    counts[i] = pool_[pool_[0].children[i]].visits;
-                }
-            }
-            return counts;
-        }
     private:
-        float c_puct_;
-        float temp_;
-        int n_iterations_;
-        std::vector<Node> pool_;
-        PendingLeaf leaf_;
+        static constexpr uint32_t NULL_NODE = std::numeric_limits<uint32_t>::max();
+
+        struct Node {
+            Game state {};
+            uint32_t first_child = NULL_NODE;
+            float t_action_value = 0.0f;
+            float prior = 0.0f;
+            int32_t visits = 0;
+            uint16_t n_children = 0;
+            uint16_t action = 0;
+            bool is_expanded = false;
+
+            float q_value() const {
+                if (visits == 0) {
+                    return 0.0f;
+                }
+                return t_action_value / static_cast<float>(visits);
+            }
+        };
+
+        struct PendingLeaf {
+            std::array<uint32_t, Game::MAX_DEPTH + 1> path {};
+            uint16_t depth = 0;
+            bool is_terminal = false;
+        };
+
+        void select() {
+            leaf_.depth = 0;
+            uint32_t curr = root_;
+
+            while (pool_[curr].is_expanded && !pool_[curr].state.is_terminal()) {
+                leaf_.path[leaf_.depth] = curr;
+                ++leaf_.depth;
+                curr = select_child(curr);
+            }
+
+            leaf_.path[leaf_.depth] = curr;
+            leaf_.is_terminal = pool_[curr].state.is_terminal();
+        }
 
         uint32_t select_child(uint32_t parent_index) const {
             const Node& parent = pool_[parent_index];
@@ -108,12 +143,8 @@ class MCTS {
             uint32_t best_child = NULL_NODE;
             float best_score = -std::numeric_limits<float>::infinity();
 
-            for (int i = 0; i < NUM_ACTIONS; ++i) {
-                const uint32_t child_index = parent.children[i];
-                if (child_index == NULL_NODE) {
-                    continue;
-                }
-
+            const uint32_t end = parent.first_child + parent.n_children;
+            for (uint32_t child_index = parent.first_child; child_index < end; child_index++) {
                 const Node& child = pool_[child_index];
                 const float q = parent.state.current_player() == child.state.current_player() ? child.q_value() : -child.q_value();
                 const float u = c_puct_ * child.prior * (sqrt_parent_visits / (1.0f + static_cast<float>(child.visits)));
@@ -138,8 +169,10 @@ class MCTS {
                 }
             }
 
-            const size_t base_index = pool_.size();
+            const uint32_t base_index = static_cast<uint32_t>(pool_.size());
             pool_.resize((base_index + legal_count));
+            pool_[node_index].first_child = base_index;
+            pool_[node_index].n_children = static_cast<uint16_t>(legal_count);
 
             int offset = 0;
             for (int i = 0; i < NUM_ACTIONS; ++i) {
@@ -147,13 +180,11 @@ class MCTS {
                     continue;
                 }
 
-                const uint32_t child_index = static_cast<uint32_t>(base_index + offset);
+                Node& child = pool_[static_cast<uint32_t>(base_index + offset)];
                 ++offset;
-                pool_[node_index].children[i] = child_index;
-
-                Node& child = pool_[child_index];
                 child.state = pool_[node_index].state;
                 child.state.step(i);
+                child.action = static_cast<uint16_t>(i);
                 child.prior = (prior_sum > 0.0f) ? (std::max(0.0f, priors[i]) / prior_sum) : (1.0f / static_cast<float>(legal_count));
             }
             pool_[node_index].is_expanded = true;
@@ -174,4 +205,70 @@ class MCTS {
                 }
             }
         }
+
+        MoveResult select_move() {
+            std::array<int32_t, NUM_ACTIONS> visits = get_root_visits();
+            MoveResult res;
+
+            int32_t t_visits = 0;
+            int best_action = 0;
+            for (int i = 0; i < NUM_ACTIONS; ++i) {
+                t_visits += visits[i];
+                if (visits[i] > visits[best_action]) {
+                    best_action = i;
+                }
+            }
+            if (t_visits > 0) {
+                const float inv_total = 1.0f / static_cast<float>(t_visits);
+                for (int i = 0; i < NUM_ACTIONS; ++i) {
+                    res.policy[i] = static_cast<float>(visits[i]) * inv_total;
+                }
+            } else {
+                res.action = best_action;
+                return res;
+            }
+
+            if (temp_ <= 1e-3f) {
+                res.action = best_action;
+                return res;
+            }
+
+            const float inv_temp = 1.0f / temp_;
+            std::array<float, NUM_ACTIONS> weights{};
+            float weight_sum = 0.0f;
+            for (int i = 0; i < NUM_ACTIONS; ++i) {
+                if (visits[i] > 0) {
+                    weights[i] = std::pow(static_cast<float>(visits[i]), inv_temp);
+                    weight_sum += weights[i];
+                }
+            }
+
+            std::uniform_real_distribution<float> dist(0.0f, weight_sum);
+            const float r = dist(rng_);
+            float cumulative = 0.0f;
+            for (int i = 0; i < NUM_ACTIONS; ++i) {
+                if (weights[i] > 0.0f) {
+                    cumulative += weights[i];
+                    if (r < cumulative) {
+                        res.action = i;
+                        return res;
+                    }
+                }
+            }
+            for (int i = NUM_ACTIONS - 1; i >= 0; --i) {
+                if (weights[i] > 0.0f) {
+                    res.action = i;
+                    return res;
+                }
+            }
+            return res;
+        }
+
+        uint32_t root_ = 0;
+        float c_puct_;
+        float temp_;
+        int n_iterations_;
+        std::mt19937 rng_;
+        std::vector<Node> pool_;
+        PendingLeaf leaf_;
 };

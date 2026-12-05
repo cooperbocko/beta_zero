@@ -32,6 +32,8 @@ class MCTS:
     def get_move(self) -> tuple[int, dict[int, float]]:
         actions = list(self.root.children.keys())
         visits = np.array([child.visits for child in self.root.children.values()])
+        probs = visits / visits.sum()
+        action_probs = {actions[i]: probs[i] for i in range(len(actions))}
         if self.temperature < 0.1:
             max_visits = np.max(visits)
             is_max = visits == max_visits
@@ -42,7 +44,6 @@ class MCTS:
             probs = visits / total_visits
             
         action = np.random.choice(actions, p=probs)
-        action_probs = {actions[i]: probs[i] for i in range(len(actions))}
         self.root = self.root.children[action]
         
         return action, action_probs
